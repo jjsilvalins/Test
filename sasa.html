@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Job Manager</title>
+
+  <style>
+    body { font-family: Arial; background: #111; color: #eee; }
+    table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+    th, td { padding: 10px; border-bottom: 1px solid #333; }
+    th { text-align: left; }
+    .status { font-weight: bold; }
+    .RUNNING { color: #4caf50; }
+    .FAILED { color: #f44336; }
+    .PAUSED { color: #ff9800; }
+    .DONE { color: #2196f3; }
+
+    progress { width: 100%; height: 16px; }
+
+    button {
+      background: #222;
+      color: #eee;
+      border: 1px solid #444;
+      padding: 5px 10px;
+      cursor: pointer;
+    }
+
+    button:hover { background: #333; }
+
+    .modal {
+      display: none;
+      position: fixed;
+      top: 10%;
+      left: 10%;
+      width: 80%;
+      height: 80%;
+      background: #000;
+      border: 1px solid #333;
+      padding: 10px;
+      overflow: auto;
+    }
+
+    .modal pre {
+      background: #111;
+      padding: 10px;
+      height: 100%;
+      overflow-y: auto;
+    }
+  </style>
+</head>
+
+<body>
+
+<h1>🛠️ Job Manager</h1>
+
+<!-- ================= START JOB ================= -->
+
+<h2>▶ Iniciar Job</h2>
+
+<form id="start-form">
+  <label>Job:</label>
+  <select id="job-select" onchange="renderParams()">
+    {% for job in job_definitions %}
+      <option value="{{ job._id }}">{{ job.name }}</option>
+    {% endfor %}
+  </select>
+
+  <div id="params"></div>
+
+  <br>
+  <button type="submit">Iniciar</button>
+</form>
+
+<hr>
+
+<!-- ================= JOB LIST ================= -->
+
+<h2>📋 Execuções</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>Job</th>
+      <th>Status</th>
+      <th>Progresso</th>
+      <th>Ações</th>
+    </tr>
+  </thead>
+
+  <tbody>
+    {% for job in jobs %}
+    <tr>
+      <td>{{ job.job }}</td>
+      <td class="status {{ job.status }}">{{ job.status }}</td>
+      <td>
+        {% if job.progress %}
+          <progress value="{{ job.progress.percent }}" max="100"></progress>
+          {{ job.progress.percent }}%
+        {% else %}
+          -
+        {% endif %}
+      </td>
+      <td>
+        <button onclick="viewLogs('{{ job._id }}')">📜 Logs</button>
+
+        {% if job.status == "RUNNING" %}
+          <button onclick="pauseJob('{{ job._id }}')">⏸️</button>
+          <button onclick="cancelJob('{{ job._id }}')">🛑</button>
+        {% elif job.status == "PAUSED" %}
+          <button onclick="resumeJob('{{ job._id }}')">▶</button>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<!-- ================= LOG MODAL ================= -->
+
+<div class="modal" id="log-modal">
+  <button onclick="closeLogs()">❌ Fechar</button>
+  <pre id="log-content"></pre>
+</div>
+
+<script>
+const schemas = {{ job_definitions | tojson }};
+
+function renderParams() {
+  const jobId = document.getElementById("job-select").value;
+  const schema = schemas.find(j => j._id === jobId).parameters;
+  const container = document.getElementById("params");
+
+  container.innerHTML = "";
+
+  schema.forEach(p => {
+    const label = document.createElement("label");
+    label.innerText = p.label;
+
+    let input;
+    if (p.type === "boolean") {
+      input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = p.default || false;
+    } else {
+      input = document.createElement("input");
+      input.type = p.type === "number" ? "number" : "text";
+      input.value = p.default || "";
+    }
+
+    input.name = p.key;
+    container.appendChild(label);
+    container.appendChild(document.createElement("br"));
+    container.appendChild(input);
+    container.appendChild(document.createElement("br"));
+  });
+}
+
+renderParams();
+
+document.getElementById("start-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const data = {};
+  document.querySelectorAll("#params input").forEach(i => {
+    data[i.name] = i.type === "checkbox" ? i.checked : i.value;
+  });
+
+  await fetch("/api/jobs/start", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      job: document.getElementById("job-select").value,
+      params: data
+    })
+  });
+
+  location.reload();
+};
+
+// ================= ACTIONS =================
+
+function pauseJob(id) {
+  fetch(`/api/jobs/${id}/pause`, { method: "POST" });
+}
+
+function resumeJob(id) {
+  fetch(`/api/jobs/${id}/resume`, { method: "POST" });
+}
+
+function cancelJob(id) {
+  fetch(`/api/jobs/${id}/cancel`, { method: "POST" });
+}
+
+// ================= LOGS =================
+
+function viewLogs(id) {
+  document.getElementById("log-modal").style.display = "block";
+  const pre = document.getElementById("log-content");
+  pre.innerText = "";
+
+  const es = new EventSource(`/api/jobs/${id}/stream`);
+  es.onmessage = (e) => {
+    const log = JSON.parse(e.data);
+    pre.innerText += `[${log.level}] ${log.message}\n`;
+    pre.scrollTop = pre.scrollHeight;
+  };
+}
+
+function closeLogs() {
+  document.getElementById("log-modal").style.display = "none";
+}
+</script>
+
+</body>
+</html>
